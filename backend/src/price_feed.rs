@@ -1,7 +1,11 @@
 #![allow(dead_code)]
 
+use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
+use serde_json::json;
 use std::collections::HashMap;
+use tokio_tungstenite::{connect_async, tungstenite::Message};
+use uuid::Uuid;
 
 /// Enveloppe d'un push eToro : `{ "messages": [...] }`
 #[derive(Debug, Deserialize)]
@@ -69,6 +73,27 @@ pub fn handle_text(text: &str, quotes: &mut HashMap<i64, Quote>) {
         };
         quotes.entry(id).or_default().apply(&delta);
     }
+}
+
+/// Connexion WebSocket eToro
+pub async fn run_feed(
+    url: &str,
+    user_key: &str,
+    api_key: &str,
+) -> Result<(), tokio_tungstenite::tungstenite::Error> {
+    let (ws, _) = connect_async(url).await?;
+    let (mut write, read) = ws.split();
+    let auth = json!({
+        "id": Uuid::new_v4().to_string(),
+        "operation": "Authenticate",
+        "data": {
+            "userKey": user_key,
+            "apiKey": api_key,
+        }
+    });
+    write.send(Message::Text(auth.to_string().into())).await?;
+    println!("connecté");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -152,5 +177,16 @@ mod tests {
         assert_eq!(quotes.len(), 1);
         assert_eq!(quotes[&100063].ask, Some(121.00));
         assert_eq!(quotes[&100063].bid, Some(120.77));
+    }
+
+    #[ignore]
+    #[tokio::test]
+    async fn connexion_etoro() {
+        dotenvy::dotenv().ok();
+        let user_key = std::env::var("ETORO_USER_KEY").expect("ETORO_USER_KEY manquante dans .env");
+        let api_key = std::env::var("ETORO_API_KEY").expect("ETORO_API_KEY manquante dans .env");
+        run_feed("wss://ws.etoro.com/ws", &user_key, &api_key)
+            .await
+            .unwrap();
     }
 }
